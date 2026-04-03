@@ -1,0 +1,64 @@
+name: Deploy Azure Network Infrastructure
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'network/**' ]
+  pull_request:
+    branches: [ main ]
+    paths: [ 'network/**' ]
+
+env:
+  AZURE_RESOURCE_GROUP: rg-networking-prod
+  BICEP_FILE: network/main.bicep
+
+jobs:
+  validate:
+    name: Validate and Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Bicep Build (compile check)
+        run: az bicep build --file $BICEP_FILE
+
+      - name: Security Scan with Checkov
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: network/
+          framework: bicep
+          soft_fail: false
+
+      - name: What-If Preview
+        run: |
+          az deployment group what-if \
+            --resource-group $AZURE_RESOURCE_GROUP \
+            --template-file $BICEP_FILE \
+            --parameters @network/params.prod.json
+
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy Network Infrastructure
+        run: |
+          az deployment group create \
+            --resource-group $AZURE_RESOURCE_GROUP \
+            --template-file $BICEP_FILE \
+            --parameters @network/params.prod.json \
+            --mode Incremental
